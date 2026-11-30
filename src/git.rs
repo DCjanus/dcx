@@ -1494,11 +1494,19 @@ mod tests {
         let repo = gix::open(&main).unwrap();
         let error =
             remove_selected_worktrees(&repo, std::slice::from_ref(&linked), false).unwrap_err();
-        assert!(error.to_string().contains("containing submodules"));
-        assert!(linked.exists());
+        // Git 的详细错误消息会随终端语言变化。
+        assert!(
+            error
+                .to_string()
+                .starts_with("git worktree remove failed for "),
+            "{error}"
+        );
+        assert!(linked.join("dependency/file.txt").is_file());
+        assert_eq!(repo.worktrees().unwrap().len(), 1);
 
         remove_selected_worktrees(&repo, std::slice::from_ref(&linked), true).unwrap();
 
         assert!(!linked.exists());
+        assert!(repo.worktrees().unwrap().is_empty());
     }
 }

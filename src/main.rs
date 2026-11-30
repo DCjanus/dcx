@@ -11,6 +11,13 @@ use size::Size;
 #[derive(Debug, Parser)]
 #[command(
     about = "Tools for text processing, Git maintenance, and Coding Agents",
+    version,
+    long_version = concat!(
+        env!("CARGO_PKG_VERSION"),
+        "\nCommit: ", env!("DCX_BUILD_COMMIT"),
+        "\nDirty: ", env!("DCX_BUILD_DIRTY"),
+        "\nBuild time: ", env!("DCX_BUILD_TIME"),
+    ),
     arg_required_else_help = true
 )]
 struct Command {
