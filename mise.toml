@@ -23,3 +23,6 @@ run = ["mise run fmt", "mise run check"]
 description = "检查并从当前 checkout 安装 dcx"
 depends = ["prepare"]
 run = "cargo +stable install --path . --force --locked"
+
+[tools]
+"cargo:cargo-machete" = "latest"
