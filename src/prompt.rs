@@ -30,6 +30,8 @@ pub enum Shell {
 pub enum Command {
     #[command(about = "Print the shell integration script")]
     Init { shell: Shell },
+    #[command(about = "Clear all dcx prompt and Rex caches")]
+    ClearCache,
     #[command(hide = true)]
     Render(RenderArguments),
     #[command(hide = true)]
@@ -75,6 +77,7 @@ pub struct RenderArguments {
 pub fn run(command: Command) -> AnyResult {
     match command {
         Command::Init { shell: Shell::Fish } => init_fish()?,
+        Command::ClearCache => clear_cache()?,
         Command::Render(arguments) => render(arguments)?,
         Command::Refresh {
             shell_pid,
@@ -135,14 +138,9 @@ fn render(arguments: RenderArguments) -> AnyResult {
     {
         layout.hostname(hostname.split('.').next().unwrap_or_default());
     }
-    let git_depth = samples
-        .0
-        .iter()
-        .zip(probes::ALL)
-        .find(|(_, probe)| probe.name == "git")
-        .and_then(|(sample, _)| sample.text.split_once('\n'))
-        .and_then(|(depth, _)| depth.parse::<usize>().ok());
-    layout.directory(&cwd, git_depth);
+    let repository = gix::discover_with_environment_overrides(&cwd).ok();
+    layout.directory(&cwd, repository.as_ref().and_then(gix::Repository::workdir));
+    let git_head = repository.as_ref().and_then(prompt_git_head);
     let environment = samples
         .0
         .iter()
@@ -150,7 +148,26 @@ fn render(arguments: RenderArguments) -> AnyResult {
         .find(|(_, probe)| probe.name == "environment")
         .map_or("", |(sample, _)| sample.text.as_str());
     for (sample, probe) in samples.0.iter().zip(probes::ALL) {
-        if layout.nerd() && probe.name == "python" {
+        if probe.name == "git" {
+            let cached = sample
+                .text
+                .split_once('\n')
+                .map_or(sample.text.as_str(), |(_, summary)| summary);
+            let value = match git_head.as_deref() {
+                Some(head)
+                    if cached != head
+                        && !cached
+                            .strip_prefix(head)
+                            .is_some_and(|tail| tail.starts_with(' ')) =>
+                {
+                    head
+                }
+                _ => cached,
+            };
+            if !value.is_empty() {
+                layout.module("git", value);
+            }
+        } else if layout.nerd() && probe.name == "python" {
             layout.python(&sample.text, environment);
         } else if !sample.text.is_empty() && !(layout.nerd() && probe.name == "environment") {
             layout.module(probe.name, &sample.text);
@@ -185,18 +202,22 @@ fn render(arguments: RenderArguments) -> AnyResult {
     Ok(())
 }
 
+fn prompt_git_head(repository: &gix::Repository) -> Option<String> {
+    let head = repository.head().ok()?;
+    if let Some(branch) = head.referent_name() {
+        return Some(format!("git:{}", branch.shorten()));
+    }
+    let id = head.id()?.to_string();
+    Some(format!("git:HEAD commit:{}", id.get(..7)?))
+}
+
 fn refresh(shell_pid: u32, shown: u64, after_command: Option<u64>) -> AnyResult {
     let cwd = env::current_dir()?;
     let Some(cache) = cache_dir(&cwd) else {
         return Ok(());
     };
-    fs::create_dir_all(&cache)?;
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(cache.join("refresh.lock"))?;
+    let _cache_lock = lock_cache_root()?;
+    let lock = open_cache_lock(&cache)?;
     // 多个 Fish 共用缓存。等待同一轮探测的会话也需要收到重绘通知。
     lock.lock()?;
     let samples = Samples::read(&cache);
@@ -265,6 +286,43 @@ fn cache_root() -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+}
+
+fn open_cache_lock(cache: &Path) -> io::Result<File> {
+    fs::create_dir_all(cache)?;
+    File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(cache.join("refresh.lock"))
+}
+
+fn lock_cache_root() -> io::Result<Option<File>> {
+    cache_root()
+        .map(|root| {
+            let lock = open_cache_lock(&root.join("dcx"))?;
+            lock.lock_shared()?;
+            Ok(lock)
+        })
+        .transpose()
+}
+
+fn clear_cache() -> AnyResult {
+    if let Some(root) = cache_root() {
+        let root = root.join("dcx");
+        let lock = open_cache_lock(&root)?;
+        lock.lock()?;
+        for name in ["prompt-v1", "rex-v1"] {
+            match fs::remove_dir_all(root.join(name)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+    println!("Cleared prompt and Rex caches.");
+    Ok(())
 }
 
 fn cache_dir(cwd: &Path) -> Option<PathBuf> {

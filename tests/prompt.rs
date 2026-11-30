@@ -150,7 +150,36 @@ fn retains_the_last_successful_sample_when_probes_time_out() {
 }
 
 #[test]
-fn shortens_repository_paths_after_discovery() {
+fn clears_prompt_and_rex_caches_under_xdg_cache_home() {
+    let fixture = Fixture::new();
+    let cache = fixture.root.path().join("cache");
+    let prompt = cache.join("dcx/prompt-v1");
+    let rex = cache.join("dcx/rex-v1");
+    let other = cache.join("dcx/other");
+    let home_cache = fixture.root.path().join(".cache/dcx/prompt-v1");
+    for directory in [&prompt, &rex, &other, &home_cache] {
+        fs::create_dir_all(directory).unwrap();
+        fs::write(directory.join("sample"), "cached").unwrap();
+    }
+
+    for _ in 0..2 {
+        let output = Command::new(env!("CARGO_BIN_EXE_dcx"))
+            .env_clear()
+            .env("HOME", fixture.root.path())
+            .env("XDG_CACHE_HOME", &cache)
+            .args(["prompt", "clear-cache"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(!prompt.exists());
+        assert!(!rex.exists());
+        assert!(other.join("sample").is_file());
+        assert!(home_cache.join("sample").is_file());
+    }
+}
+
+#[test]
+fn shortens_repository_paths_on_first_render() {
     let fixture = Fixture::new();
     let project = &fixture.project;
     let result = Command::new("git")
@@ -162,12 +191,12 @@ fn shortens_repository_paths_after_discovery() {
 
     let nested = project.join("docs");
     fs::create_dir(&nested).unwrap();
-    wait_until(|| fixture.render(project, &[]).starts_with("project on main "));
-    wait_until(|| {
+    assert!(fixture.render(project, &[]).starts_with("project on main "));
+    assert!(
         fixture
             .render(&nested, &[])
             .starts_with("project/docs on main ")
-    });
+    );
 
     let links = fixture.root.path().canonicalize().unwrap().join("links");
     fs::create_dir(&links).unwrap();

@@ -1,6 +1,6 @@
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,7 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-use super::{cache_root, capture, fingerprint, repaint, write_sample};
+use super::{
+    cache_root, capture, fingerprint, lock_cache_root, open_cache_lock, repaint, write_sample,
+};
 use crate::AnyResult;
 
 const INTERVAL: Duration = Duration::from_secs(1);
@@ -89,13 +91,8 @@ pub(super) fn refresh(shell_pid: u32, shown_remote: bool) -> AnyResult {
     let Some(pane) = Pane::current() else {
         return Ok(());
     };
-    fs::create_dir_all(&pane.cache)?;
-    let lock = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(pane.cache.join("refresh.lock"))?;
+    let _cache_lock = lock_cache_root()?;
+    let lock = open_cache_lock(&pane.cache)?;
     lock.lock()?;
     let state = State::read_from(&pane.cache);
     let remote = if state.stale() {

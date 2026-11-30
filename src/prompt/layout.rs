@@ -69,8 +69,8 @@ impl Layout {
         }
     }
 
-    pub(super) fn directory(&mut self, cwd: &Path, git_depth: Option<usize>) {
-        let directory = display_directory(cwd, git_depth);
+    pub(super) fn directory(&mut self, cwd: &Path, worktree_root: Option<&Path>) {
+        let directory = display_directory(cwd, worktree_root);
         if display_width(&directory) > self.width {
             let prefix = if directory.starts_with("~/") {
                 "~/.../"
@@ -90,7 +90,6 @@ impl Layout {
 
     pub(super) fn module(&mut self, name: &str, value: &str) {
         if name == "git" {
-            let value = value.split_once('\n').map_or(value, |(_, summary)| summary);
             let git = value.strip_prefix("git:").unwrap_or(value);
             let (branch, flags) = git.split_once(' ').unwrap_or((git, ""));
             let flags = flags.split_whitespace().collect::<Vec<_>>();
@@ -382,11 +381,27 @@ fn git_status_name(flag: &str) -> &str {
     flag.split_once(':').map_or(flag, |(name, _)| name)
 }
 
-fn display_directory(cwd: &Path, git_depth: Option<usize>) -> String {
+fn display_directory(cwd: &Path, worktree_root: Option<&Path>) -> String {
     let logical = env::var_os("PWD")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute());
     let directory = logical.as_deref().unwrap_or(cwd);
+    let home = env::var_os("HOME");
+    let git_depth = worktree_root
+        .filter(|root| home.as_deref().map(Path::new) != Some(*root))
+        .and_then(|root| {
+            if directory == cwd {
+                return cwd
+                    .strip_prefix(root)
+                    .ok()
+                    .map(|relative| relative.components().count());
+            }
+            // 保留 PWD 的逻辑路径。直接指向仓库子目录的链接可能不经过仓库根。
+            let root = root.canonicalize().ok()?;
+            directory
+                .ancestors()
+                .position(|ancestor| ancestor.canonicalize().is_ok_and(|path| path == root))
+        });
     if let Some(depth) = git_depth {
         let tail = directory
             .components()
@@ -398,7 +413,7 @@ fn display_directory(cwd: &Path, git_depth: Option<usize>) -> String {
             .collect::<PathBuf>();
         return tail.to_string_lossy().into_owned();
     }
-    let home = env::var_os("HOME").and_then(|home| directory.strip_prefix(home).ok());
+    let home = home.and_then(|home| directory.strip_prefix(home).ok());
     let path = home.unwrap_or(directory);
     let components = path
         .components()

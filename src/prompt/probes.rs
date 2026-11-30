@@ -249,14 +249,6 @@ fn git(cwd: &Path) -> Option<String> {
             summary.push_str(&format!(":{current}/{total}"));
         }
     }
-    if let Some(depth) = repository
-        .as_ref()
-        .and_then(|repository| repository.workdir())
-        .filter(|root| !env::var_os("HOME").is_some_and(|home| *root == Path::new(&home)))
-        .and_then(|root| repository_depth(cwd, root))
-    {
-        summary = format!("{depth}\n{summary}");
-    }
     Some(summary)
 }
 
@@ -272,26 +264,6 @@ fn rebase_progress(git_dir: &Path) -> Option<(u32, u32)> {
     };
     let merge_progress = || Some((read("rebase-merge/msgnum")?, read("rebase-merge/end")?));
     merge_progress().or_else(|| Some((read("rebase-apply/next")?, read("rebase-apply/last")?)))
-}
-
-fn repository_depth(cwd: &Path, root: &Path) -> Option<usize> {
-    let logical = env::var_os("PWD");
-    let logical = logical
-        .as_deref()
-        .map(Path::new)
-        .filter(|path| path.is_absolute())
-        .unwrap_or(cwd);
-    if logical == cwd {
-        return cwd
-            .strip_prefix(root)
-            .ok()
-            .map(|relative| relative.components().count());
-    }
-    // 软链接可能直接指向仓库子目录，逻辑路径的祖先不一定经过仓库根。
-    let root = root.canonicalize().ok()?;
-    logical
-        .ancestors()
-        .position(|ancestor| ancestor.canonicalize().is_ok_and(|path| path == root))
 }
 
 fn git_summary(output: impl BufRead, upstream_name: Option<&str>) -> Option<String> {
