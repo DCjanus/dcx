@@ -124,7 +124,11 @@ pub(crate) fn parse(input: impl Read) -> AnyResult<Feed> {
                 date: entry
                     .published
                     .or(entry.updated)
-                    .map(|date| date.to_rfc3339())
+                    .map(|date| {
+                        date.timestamp()
+                            .display_with_offset(jiff::tz::Offset::UTC)
+                            .to_string()
+                    })
                     .unwrap_or_default(),
                 link: entry
                     .links
@@ -236,7 +240,7 @@ mod tests {
         let first = &feed.entries[0];
         assert_eq!(first.title, "第一篇文章");
         assert_eq!(first.link, "https://example.invalid/first");
-        assert!(first.date.starts_with("2024-01-02"));
+        assert_eq!(first.date, "2024-01-02T12:00:00+00:00");
         let body = body_text(first, 80).unwrap();
         assert!(body.contains("阅读示例"));
         assert!(body.contains("列表内容"));
