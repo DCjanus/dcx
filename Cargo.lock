@@ -645,7 +645,7 @@ dependencies = [
  "rqrr",
  "serde_json",
  "size",
- "ssh-encoding",
+ "ssh-encoding 0.4.0",
  "ssh-key",
  "tempfile",
  "toml",
@@ -3352,7 +3352,7 @@ dependencies = [
  "cipher",
  "des",
  "poly1305",
- "ssh-encoding",
+ "ssh-encoding 0.3.0",
  "zeroize",
 ]
 
@@ -3370,6 +3370,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssh-encoding"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd2f11de92cbd35b79a3fd5c8aa71d304e643c1613f8a1fef15978da748bd249"
+dependencies = [
+ "base64ct",
+ "pem-rfc7468",
+ "zeroize",
+]
+
+[[package]]
 name = "ssh-key"
 version = "0.7.0-rc.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3380,7 +3391,7 @@ dependencies = [
  "sha2 0.11.1",
  "signature",
  "ssh-cipher",
- "ssh-encoding",
+ "ssh-encoding 0.3.0",
  "zeroize",
 ]
 
