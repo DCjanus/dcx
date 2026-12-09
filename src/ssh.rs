@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 
 use anyhow::{Context, ensure};
-use ssh_encoding::{Decode, DecodePem, Reader, pem::PemLabel};
+use ssh_encoding::{Decode, DecodePem, Decoder, Reader, pem::PemLabel};
 use ssh_key::{Cipher, Kdf, PublicKey, public::KeyData};
 use zeroize::Zeroizing;
 
@@ -33,9 +33,9 @@ impl PemLabel for OpenSshPublicKey {
 impl Decode for OpenSshPublicKey {
     type Error = anyhow::Error;
 
-    fn decode(reader: &mut impl Reader) -> Result<Self, Self::Error> {
+    fn decode(reader: &mut Decoder<impl Reader>) -> Result<Self, Self::Error> {
         let mut magic = [0; 15];
-        Reader::read(reader, &mut magic)?;
+        reader.read(&mut magic)?;
         ensure!(&magic == b"openssh-key-v1\0", "invalid OpenSSH key magic");
         let cipher = Cipher::decode(reader)?;
         let kdf = Kdf::decode(reader)?;
@@ -52,7 +52,7 @@ impl Decode for OpenSshPublicKey {
             "invalid private key block length"
         );
         if cipher.has_tag() {
-            Reader::read(reader, &mut [0; 16])?;
+            reader.read(&mut [0; 16])?;
         }
         Ok(Self(key.into()))
     }
