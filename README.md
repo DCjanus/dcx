@@ -104,9 +104,9 @@ dcx feed articles.atom
 
 用于在交互式 TUI 中审计并删除 linked worktree。界面会展示 main worktree 和全部已注册的 linked worktree，以及各自的路径、branch、HEAD、工作区状态、相对默认基准 branch 的吸收判断与 diff 统计。
 
-main worktree、当前运行命令所在的 worktree、通过 `git worktree lock` 锁定的 worktree，以及存在已跟踪或未跟踪改动的有效 worktree 会显示为锁定状态，不能选择。目录已经丢失，或目录仍在但 `.git` 文件丢失的 worktree 会标明登记已失效；选中并确认后仅清理对应注册信息，保留残留目录和文件。不会自动运行全局 `git worktree prune`，未选中的登记不会被清理。
+main worktree、当前运行命令所在的 worktree和通过 `git worktree lock` 锁定的 worktree 不能选择。有已跟踪或未跟踪改动的 worktree 初始不选中，按 `f` 开启强制模式后可以手动选择或全选，关闭强制模式时会取消这些项的选择。目录已经丢失，或目录仍在但 `.git` 文件丢失的 worktree 会标明登记已失效；选中并确认后仅清理对应注册信息，保留残留目录和文件。不会自动运行全局 `git worktree prune`，未选中的登记不会被清理。
 
-确认页会逐项标明“仅清理登记”或“删除目录与登记”。清理前会重新审计保护状态；有效 worktree 默认执行 `git worktree remove`，包含已初始化 submodule 时可在 TUI 中勾选强制删除，改用 `git worktree remove --force`。强制模式不会绕过上述硬保护，也不会删除失效登记对应的残留目录。对应的 local branch 均会保留，可再使用 `dcx git branch cleanup` 独立审计和删除。
+确认页会逐项标明“仅清理登记”或“删除目录与登记”。清理前会重新审计保护状态；有效 worktree 默认执行 `git worktree remove`，强制模式使用 `git worktree remove --force`，可删除有本地改动或包含已初始化 submodule 的 worktree。强制模式不会绕过上述硬保护，也不会删除失效登记对应的残留目录。对应的 local branch 均会保留，可再使用 `dcx git branch cleanup` 独立审计和删除。
 
 操作方式与 branch cleanup 一致：使用方向键移动、空格选择、`a` 全选可删除项、`x` 清空选择；按 `f` 勾选或取消强制删除。按回车查看最终删除清单，再次按下回车才执行。
 
