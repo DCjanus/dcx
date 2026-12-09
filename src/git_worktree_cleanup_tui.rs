@@ -129,7 +129,7 @@ impl App {
             return match key.code {
                 KeyCode::Enter => Outcome::Remove,
                 KeyCode::Char('f') => {
-                    self.force = !self.force;
+                    self.toggle_force();
                     Outcome::Continue
                 }
                 KeyCode::Esc | KeyCode::Char('q') => {
@@ -179,7 +179,7 @@ impl App {
                 Outcome::Continue
             }
             KeyCode::Char('f') => {
-                self.force = !self.force;
+                self.toggle_force();
                 Outcome::Continue
             }
             KeyCode::Enter if !self.selected.is_empty() => {
@@ -199,7 +199,7 @@ impl App {
         let Some(worktree) = self.current() else {
             return;
         };
-        if worktree.protection.is_some() {
+        if worktree.blocking_protection(self.force).is_some() {
             return;
         }
         let path = worktree.path.clone();
@@ -212,7 +212,7 @@ impl App {
         let selectable = self
             .worktrees
             .iter()
-            .filter(|worktree| worktree.protection.is_none())
+            .filter(|worktree| worktree.blocking_protection(self.force).is_none())
             .map(|worktree| worktree.path.clone())
             .collect::<Vec<_>>();
         if selectable.iter().all(|path| self.selected.contains(path)) {
@@ -221,6 +221,18 @@ impl App {
             }
         } else {
             self.selected.extend(selectable);
+        }
+    }
+
+    fn toggle_force(&mut self) {
+        self.force = !self.force;
+        if !self.force {
+            for worktree in &self.worktrees {
+                if worktree.blocking_protection(self.force).is_some() {
+                    self.selected.remove(&worktree.path);
+                }
+            }
+            self.confirming &= !self.selected.is_empty();
         }
     }
 }
@@ -290,7 +302,7 @@ fn render_list(frame: &mut ratatui::Frame<'_>, area: Rect, app: &App) {
         .worktrees
         .iter()
         .map(|worktree| {
-            let (marker, marker_style) = if worktree.protection.is_some() {
+            let (marker, marker_style) = if worktree.blocking_protection(app.force).is_some() {
                 ("[-]", Style::default().fg(Color::DarkGray))
             } else if app.selected.contains(&worktree.path) {
                 ("[x]", Style::default().fg(Color::Green))
@@ -344,13 +356,21 @@ fn render_audit(frame: &mut ratatui::Frame<'_>, area: Rect, app: &App) {
         );
         return;
     };
-    let protection = protection_text(worktree.protection.as_ref());
+    let protection = worktree.blocking_protection(app.force);
     let mut lines = vec![
         audit_line("路径", &worktree.path.display().to_string(), Color::White),
         audit_line("分支", &worktree.branch, Color::Cyan),
         audit_line("提交", &worktree.short_object, Color::Magenta),
         audit_line("状态", state_text(worktree), state_color(worktree)),
-        audit_line("保护", protection, protection_color(worktree)),
+        audit_line(
+            "保护",
+            protection_text(protection),
+            if protection.is_some() {
+                Color::Yellow
+            } else {
+                Color::Green
+            },
+        ),
         audit_line("主题", &worktree.subject, Color::White),
         Line::raw(""),
         Line::styled(
@@ -397,7 +417,7 @@ fn state_text(worktree: &WorktreeAudit) -> &'static str {
     match worktree.state {
         WorktreeState::Missing => "目录丢失 — 将清理注册信息",
         WorktreeState::Stale => "登记已失效 — 仅清理登记，保留目录",
-        WorktreeState::Dirty => "有本地改动 — 禁止删除",
+        WorktreeState::Dirty => "有本地改动",
         WorktreeState::Clean => "干净 — 可以选择",
     }
 }
@@ -414,17 +434,9 @@ fn protection_text(protection: Option<&WorktreeProtection>) -> &str {
     match protection {
         Some(WorktreeProtection::Main) => "锁定 — main worktree",
         Some(WorktreeProtection::Current) => "锁定 — 当前 worktree",
-        Some(WorktreeProtection::Dirty) => "锁定 — 存在本地改动",
+        Some(WorktreeProtection::Dirty) => "按 f 开启强制模式后可选择",
         Some(WorktreeProtection::Locked(_)) => "锁定 — Git worktree lock",
         None => "无 — 可以选择",
-    }
-}
-
-fn protection_color(worktree: &WorktreeAudit) -> Color {
-    if worktree.protection.is_some() {
-        Color::Yellow
-    } else {
-        Color::Green
     }
 }
 
@@ -526,7 +538,7 @@ fn render_confirmation(frame: &mut ratatui::Frame<'_>, area: Rect, app: &App) {
         ]),
         Line::styled(
             if app.force {
-                "强制模式可删除含 submodule 的 worktree；硬保护项仍不会删除。"
+                "强制删除会丢弃本地改动，也可删除含 submodule 的 worktree。"
             } else {
                 "含 submodule 的 worktree 可能需要勾选强制删除。"
             },
@@ -656,6 +668,48 @@ mod tests {
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Outcome::Remove
         );
+    }
+
+    #[test]
+    fn dirty_worktree_selection_requires_force() {
+        let mut dirty = worktree("/dirty", Some(WorktreeProtection::Dirty));
+        dirty.state = WorktreeState::Dirty;
+        let mut app = App::new(vec![
+            dirty,
+            worktree("/clean", None),
+            worktree("/locked", Some(WorktreeProtection::Locked("keep".into()))),
+        ]);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert!(app.selected.is_empty());
+        app.handle_key(key(KeyCode::Char('a')));
+        assert_eq!(app.selected, BTreeSet::from([PathBuf::from("/clean")]));
+
+        app.handle_key(key(KeyCode::Char('f')));
+        assert!(!app.selected.contains(std::path::Path::new("/dirty")));
+        app.handle_key(key(KeyCode::Char(' ')));
+        assert!(app.selected.contains(std::path::Path::new("/dirty")));
+        app.handle_key(key(KeyCode::Char('x')));
+        app.handle_key(key(KeyCode::Char('a')));
+        assert_eq!(
+            app.selected,
+            BTreeSet::from([PathBuf::from("/clean"), PathBuf::from("/dirty")])
+        );
+
+        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(key(KeyCode::Char('f')));
+        assert!(app.confirming);
+        assert_eq!(app.selected, BTreeSet::from([PathBuf::from("/clean")]));
+
+        app.handle_key(key(KeyCode::Esc));
+        app.handle_key(key(KeyCode::Char('x')));
+        app.handle_key(key(KeyCode::Char('f')));
+        app.handle_key(key(KeyCode::Char(' ')));
+        app.handle_key(key(KeyCode::Enter));
+        app.handle_key(key(KeyCode::Char('f')));
+        assert!(!app.confirming);
+        assert!(app.selected.is_empty());
     }
 
     #[test]

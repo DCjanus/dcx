@@ -74,6 +74,15 @@ pub(crate) struct WorktreeAudit {
     pub(crate) bases: Vec<BaseAudit>,
 }
 
+impl WorktreeAudit {
+    pub(crate) fn blocking_protection(&self, force: bool) -> Option<&WorktreeProtection> {
+        match self.protection.as_ref() {
+            Some(WorktreeProtection::Dirty) if force => None,
+            protection => protection,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorktreeState {
     Clean,
@@ -316,7 +325,7 @@ fn remove_selected_worktrees(repo: &Repository, paths: &[PathBuf], force: bool) 
                     path.display()
                 )
             })?;
-        if let Some(protection) = &audit.protection {
+        if let Some(protection) = audit.blocking_protection(force) {
             bail!(
                 "refusing to remove protected worktree {}: {}",
                 path.display(),
@@ -1151,9 +1160,11 @@ mod tests {
         assert_eq!(dirty_audit.protection, Some(WorktreeProtection::Dirty));
 
         let error =
-            remove_selected_worktrees(&repo, std::slice::from_ref(&dirty), true).unwrap_err();
+            remove_selected_worktrees(&repo, std::slice::from_ref(&dirty), false).unwrap_err();
         assert!(error.to_string().contains("worktree has local changes"));
         assert!(dirty.exists());
+        remove_selected_worktrees(&repo, std::slice::from_ref(&dirty), true).unwrap();
+        assert!(!dirty.exists());
 
         git(
             &main,
