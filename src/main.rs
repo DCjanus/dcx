@@ -154,9 +154,10 @@ enum JwtCommands {
     /// 解码 JWT header 与 claims，但不验证签名。
     #[command(about = "Decode a JWT without verifying its signature")]
     Inspect {
-        /// JWT 文件；省略或使用 - 时从 stdin 读取
-        #[arg(help = "JWT file, or - to read from standard input")]
-        path: Option<PathBuf>,
+        #[arg(
+            help = "JWT text, file path (use ./ for token-like names), or - for stdin. Omit to paste without echo or read a pipe. Inline tokens may appear in shell history and process listings."
+        )]
+        token_or_path: Option<PathBuf>,
     },
 }
 
@@ -316,21 +317,24 @@ fn main() -> AnyResult {
                 },
         } => git::worktree_cleanup(),
         Commands::Jwt {
-            subcommand: JwtCommands::Inspect { path },
-        } => match path.as_deref() {
+            subcommand: JwtCommands::Inspect { token_or_path },
+        } => match token_or_path.as_deref() {
+            None if io::stdin().is_terminal() => {
+                let token = jwt::prompt_token()?;
+                jwt::inspect(token.as_bytes(), io::BufWriter::new(io::stdout()))
+            }
             Some(path) if path.as_os_str() != "-" => {
-                if path
+                let writer = io::BufWriter::new(io::stdout());
+                if let Some(token) = path
                     .to_str()
-                    .is_some_and(|value| value.split('.').count() == 3)
+                    .map(str::trim)
+                    .filter(|s| jwt::looks_like_token(s))
                 {
-                    anyhow::bail!(
-                        "expected a JWT file path, not a token; use standard input to avoid exposing the token"
-                    );
+                    return jwt::inspect(token.as_bytes(), writer);
                 }
-                let file = std::fs::File::open(path).map_err(|error| {
-                    anyhow::anyhow!("failed to open {}: {error}", path.display())
-                })?;
-                jwt::inspect(file, io::BufWriter::new(io::stdout()))
+                let file = std::fs::File::open(path)
+                    .map_err(|error| anyhow::anyhow!("failed to open JWT file: {error}"))?;
+                jwt::inspect(file, writer)
             }
             _ => jwt::inspect(io::stdin().lock(), io::BufWriter::new(io::stdout())),
         },

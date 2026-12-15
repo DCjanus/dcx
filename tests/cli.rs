@@ -56,7 +56,7 @@ fn uniq_subcommand_deduplicates_in_first_seen_order() {
 #[test]
 fn jwt_subcommand_decodes_header_claims_and_numeric_dates() {
     let directory = tempfile::tempdir().unwrap();
-    let token_path = directory.path().join("token");
+    let token_path = directory.path().join("token.test.jwt");
     fs::write(&token_path, PUBLIC_JWT).unwrap();
 
     let output = dcx(&directory.path().join("skills"))
@@ -78,7 +78,9 @@ fn jwt_subcommand_decodes_header_claims_and_numeric_dates() {
     assert!(stdout.contains("Issued at"));
     assert!(stdout.contains("2029-12-31T23:00:00Z"));
     assert!(stdout.contains("Expires at"));
-    assert!(stdout.contains("2030-01-01T00:00:00Z"));
+    assert!(stdout.contains("2030-01-01T00:00:00Z ("));
+    assert!(!stdout.contains("1893456000"));
+    assert!(!stdout.contains("1893452400"));
     assert!(stdout.contains('╭'));
     assert!(stdout.contains('╰'));
     assert!(!stdout.contains("c2lnbmF0dXJl"));
@@ -111,17 +113,31 @@ fn jwt_subcommand_reads_from_standard_input() {
 }
 
 #[test]
-fn jwt_subcommand_does_not_echo_a_token_passed_as_a_path() {
+fn jwt_subcommand_accepts_inline_token() {
     let directory = tempfile::tempdir().unwrap();
     let output = dcx(&directory.path().join("skills"))
         .args(["jwt", "inspect", PUBLIC_JWT])
         .output()
         .unwrap();
 
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("use standard input"));
-    assert!(!stderr.contains(PUBLIC_JWT));
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("https://issuer.example"));
+    assert!(!stdout.contains(PUBLIC_JWT));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn jwt_subcommand_keeps_invalid_arguments_out_of_errors() {
+    let directory = tempfile::tempdir().unwrap();
+    for token in ["bad.payload.secret", "bad.payload.secret!"] {
+        let output = dcx(&directory.path().join("skills"))
+            .args(["jwt", "inspect", token])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("secret"));
+    }
 }
 
 #[test]

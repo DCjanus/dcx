@@ -20,7 +20,7 @@ description: 使用 dcx CLI 阅读 RSS/Atom 文件、处理 UTF-8 文本、执�
 
 ## JWT 查看
 
-- 使用 `dcx jwt inspect [PATH]` 查看 JWT header、注册 claims 与自定义 claims。
+- 使用 `dcx jwt inspect [TOKEN_OR_PATH]` 查看 JWT header、注册 claims 与自定义 claims。终端中省略参数可粘贴后按回车，输入不回显。文件名形似 JWT 时加 `./` 前缀。
 - 该命令只解码内容，不验证签名，也不输出签名段。
 - 优先传入 token 文件，或通过 stdin 输入；不要把 token 本身作为命令参数，避免泄露到 shell 历史与进程列表。
 
