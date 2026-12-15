@@ -114,15 +114,18 @@ main worktree、当前运行命令所在的 worktree和通过 `git worktree lock
 
 ### `dcx jwt inspect`
 
-用于以人类可读的表格查看 JWT header 与 claims，包括 issuer、audience，以及转换为 UTC 时间的 `iat`、`nbf`、`exp`。该命令只解码内容，不验证签名，并且不会输出签名段。
+以表格查看 JWT header 与 claims。`iat`、`nbf`、`exp` 显示为 UTC 时间，`exp` 还会显示相对时间，例如 `in 2h` 或 `1d ago`。该命令只解码内容，不验证签名，也不输出签名段。
 
-推荐传入只包含 token 的文件：
+直接运行 `dcx jwt inspect`，粘贴 JWT 后按回车，输入不会回显。也可以直接传入 JWT，但它可能留在 shell 历史和进程参数中。
+
+符合三段式 Base64URL 格式的参数会被识别为 JWT。同名文件可加 `./` 前缀：
 
 ```console
-dcx jwt inspect /path/to/token
+dcx jwt inspect e30.e30.c2ln
+dcx jwt inspect ./token.test.jwt
 ```
 
-省略路径或使用 `-` 时从 stdin 读取，避免把 token 放入 shell 历史和进程参数：
+管道输入或显式传入 `-` 时从 stdin 读取到 EOF：
 
 ```console
 pbpaste | dcx jwt inspect

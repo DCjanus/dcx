@@ -13,6 +13,52 @@ use crate::AnyResult;
 
 const MAX_TOKEN_SIZE: u64 = 1024 * 1024;
 
+pub fn looks_like_token(input: &str) -> bool {
+    let mut parts = input.split('.');
+    matches!((parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some(header), Some(claims), Some(_), None) if !header.is_empty() && !claims.is_empty())
+        && input
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+pub fn prompt_token() -> AnyResult<String> {
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+    enable_raw_mode()?;
+    eprint!("Paste JWT: ");
+    let result = read_token_line();
+    disable_raw_mode()?;
+    eprintln!();
+    result
+}
+
+fn read_token_line() -> AnyResult<String> {
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    let mut input = String::new();
+    loop {
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        match key.code {
+            KeyCode::Enter => return Ok(input),
+            KeyCode::Char('c' | 'd') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                bail!("cancelled")
+            }
+            KeyCode::Backspace => {
+                input.pop();
+            }
+            KeyCode::Char(c) => input.push(c),
+            _ => continue,
+        }
+        if input.len() as u64 > MAX_TOKEN_SIZE {
+            bail!("JWT is too large: expected at most {MAX_TOKEN_SIZE} bytes");
+        }
+    }
+}
+
 /// 解码 JWT 的 header 与 claims，并明确提示签名未经验证。
 pub fn inspect<R: Read, W: Write>(reader: R, mut writer: W) -> AnyResult {
     let mut input = String::new();
@@ -99,7 +145,14 @@ fn display_claim_rows(claims: &Map<String, Value>) -> Vec<(Cell, Cell)> {
     for (name, label) in KNOWN {
         if let Some(value) = claims.get(*name) {
             let value = match *name {
-                "iat" | "nbf" | "exp" => display_numeric_date(value),
+                "iat" | "nbf" => display_numeric_date(value, None),
+                "exp" => display_numeric_date(
+                    value,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs() as i64),
+                ),
                 _ => display_value(value),
             };
             rows.push((Cell::new(*label), Cell::new(value)));
@@ -113,7 +166,7 @@ fn display_claim_rows(claims: &Map<String, Value>) -> Vec<(Cell, Cell)> {
     rows
 }
 
-fn display_numeric_date(value: &Value) -> String {
+fn display_numeric_date(value: &Value, relative_to: Option<i64>) -> String {
     let Some(number) = value.as_number() else {
         return display_value(value);
     };
@@ -121,8 +174,43 @@ fn display_numeric_date(value: &Value) -> String {
         return number.to_string();
     };
     match Timestamp::new(seconds, 0) {
-        Ok(timestamp) => format!("{timestamp}  ({seconds})"),
+        Ok(timestamp) => match relative_to {
+            Some(now) => format!("{timestamp} ({})", relative_time(seconds - now)),
+            None => timestamp.to_string(),
+        },
         Err(_) => seconds.to_string(),
+    }
+}
+
+fn relative_time(delta: i64) -> String {
+    let seconds = delta.unsigned_abs();
+    let (amount, unit) = match seconds {
+        0 => return "now".into(),
+        1..60 => (seconds, "s"),
+        60..3600 => (seconds / 60, "m"),
+        3600..86400 => (seconds / 3600, "h"),
+        _ => (seconds / 86400, "d"),
+    };
+    if delta < 0 {
+        format!("{amount}{unit} ago")
+    } else {
+        format!("in {amount}{unit}")
+    }
+}
+
+#[test]
+fn expiration_keeps_absolute_time_and_shows_relative_time() {
+    for (delta, expected) in [
+        (-86401, "1d ago"),
+        (-60, "1m ago"),
+        (0, "now"),
+        (59, "in 59s"),
+        (7200, "in 2h"),
+    ] {
+        assert_eq!(
+            display_numeric_date(&Value::from(0), Some(-delta)),
+            format!("1970-01-01T00:00:00Z ({expected})")
+        );
     }
 }
 
